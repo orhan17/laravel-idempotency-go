@@ -14,11 +14,12 @@ const savedVersion = 1
 
 // savedResponse is a finished request in the cache.
 type savedResponse struct {
-	Version     int         `json:"version"`
-	Fingerprint string      `json:"fingerprint"`
-	Status      int         `json:"status"`
-	Header      http.Header `json:"header"`
-	Body        []byte      `json:"body"`
+	Version     int    `json:"version"`
+	Fingerprint string `json:"fingerprint"`
+	Status      int    `json:"status"`
+	// Header has its values as bytes, because they may not be UTF-8.
+	Header map[string][][]byte `json:"header"`
+	Body   []byte              `json:"body"`
 	// Replayable is false for a finished request whose response isn't here.
 	Replayable bool `json:"replayable"`
 }
@@ -33,10 +34,13 @@ var skippedHeaders = []string{
 func save(res *web.Response, fingerprint string, replayable bool) savedResponse {
 	saved := savedResponse{Version: savedVersion, Fingerprint: fingerprint, Status: statusOf(res), Replayable: replayable}
 	if replayable {
-		saved.Header, saved.Body = res.Header.Clone(), res.Body
-		for name := range saved.Header {
+		saved.Header, saved.Body = map[string][][]byte{}, res.Body
+		for name, values := range res.Header {
 			if slices.Contains(skippedHeaders, http.CanonicalHeaderKey(name)) {
-				delete(saved.Header, name)
+				continue
+			}
+			for _, value := range values {
+				saved.Header[name] = append(saved.Header[name], []byte(value))
 			}
 		}
 	}
@@ -55,9 +59,11 @@ func (s savedResponse) check() error {
 }
 
 func (s savedResponse) response(key string) *web.Response {
-	header := s.Header.Clone()
-	if header == nil {
-		header = http.Header{}
+	header := http.Header{}
+	for name, values := range s.Header {
+		for _, value := range values {
+			header[name] = append(header[name], string(value))
+		}
 	}
 	header.Set(ReplayedHeader, key)
 

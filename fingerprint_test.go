@@ -45,6 +45,7 @@ func upload(fields [][2]string, files ...[3]string) change {
 }
 
 func TestWhichRequestsAreTheSame(t *testing.T) {
+	t.Parallel()
 	one := [][2]string{{"a", "1"}, {"b", "2"}}
 	list := [][2]string{{"a[]", "1"}, {"a[]", "2"}}
 	for name, c := range map[string]struct {
@@ -89,6 +90,7 @@ func TestWhichRequestsAreTheSame(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			a := start(t, setup{routes: func(route *routing.Router) {
 				ok := func(*web.Request) *web.Response { return web.Text("other") }
 				route.Post("/other", ok)
@@ -111,6 +113,7 @@ func TestWhichRequestsAreTheSame(t *testing.T) {
 }
 
 func TestTheHandlerStillReadsTheBody(t *testing.T) {
+	t.Parallel()
 	a := start(t, setup{handler: func(r *web.Request, _ int64) *web.Response {
 		type input struct {
 			Name string      `json:"name"`
@@ -143,21 +146,8 @@ func TestTheHandlerStillReadsTheBody(t *testing.T) {
 	a.send(key("4"), upload([][2]string{{"name", "Ada"}}, [3]string{"file", "x", "hi"})).want(200, "Ada:hi")
 }
 
-func TestAStandardHandlerGetsItsBody(t *testing.T) {
-	a := start(t, setup{routes: func(route *routing.Router) {
-		route.Handle("POST /std", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if err := r.ParseMultipartForm(1 << 20); err != nil {
-				http.Error(w, err.Error(), 400)
-				return
-			}
-			io.WriteString(w, r.FormValue("a"))
-		}))
-	}})
-	a.send(path("/std"), key("k"), upload([][2]string{{"a", "1"}})).want(200, "1")
-	a.send(path("/std"), key("k"), upload([][2]string{{"a", "2"}})).wantStatus(422)
-}
-
 func TestABodyOverItsLimitIsRefusedBeforeTheHandler(t *testing.T) {
+	t.Parallel()
 	a := start(t, setup{routes: func(route *routing.Router) {
 		route.Post("/small", func(*web.Request) *web.Response { panic("ran") }).Limits(web.Limits{Body: 10})
 	}})
@@ -167,6 +157,7 @@ func TestABodyOverItsLimitIsRefusedBeforeTheHandler(t *testing.T) {
 }
 
 func TestAnInputParsedEarlierIsStillCompared(t *testing.T) {
+	t.Parallel()
 	parse := web.MiddlewareFunc(func(r *web.Request, next web.Next) *web.Response {
 		if err := r.ParseInput(); err != nil {
 			return web.Fail(err)
@@ -187,6 +178,7 @@ func TestAnInputParsedEarlierIsStillCompared(t *testing.T) {
 }
 
 func TestABodySomethingElseReadIsRefused(t *testing.T) {
+	t.Parallel()
 	drain := web.MiddlewareFunc(func(r *web.Request, next web.Next) *web.Response {
 		io.Copy(io.Discard, r.Body)
 

@@ -77,7 +77,8 @@ type Config struct {
 	Scope Scope
 	// User, when set, returns the ID that [ScopeUser] keeps keys apart by, in
 	// place of the signed-in user's, such as an account's. For "", the
-	// request's IP address is used.
+	// request's IP address is used. It also runs for guests, and on routes
+	// without authentication, where r.User panics, so check auth.ID first.
 	User func(r *web.Request) (string, error)
 	// OnDuplicate is what a repeat of a finished request gets.
 	// IDEMPOTENCY_ON_DUPLICATE sets it, and it defaults to [Replay].
@@ -91,7 +92,8 @@ type Config struct {
 	// LockTTL is how long a key stays locked after its server crashed. While
 	// a request runs, the package keeps renewing its lock, so LockTTL doesn't
 	// limit how long a handler may take. It is also how long a handler may go
-	// on after its client disconnected. IDEMPOTENCY_LOCK_TTL sets it in
+	// on after its client disconnected, which a route's timeout no longer
+	// ends. IDEMPOTENCY_LOCK_TTL sets it in
 	// seconds, and it defaults to 30 seconds.
 	LockTTL time.Duration
 	// Statuses are the kinds of responses to store. After a response that
@@ -99,9 +101,10 @@ type Config struct {
 	Statuses Statuses
 }
 
-// Statuses are the kinds of responses to store, all of them by default. A 429
-// Too Many Requests is never stored, because it asks the client to repeat the
-// request.
+// Statuses are the kinds of responses to store, all of them by default. Two
+// are never stored: a 429 Too Many Requests, because it asks the client to
+// repeat the request, and a 5xx of a handler that was cut off by its route's
+// timeout, the server's shutdown or its client leaving.
 type Statuses struct {
 	Success     bool // 2xx
 	Redirection bool // 3xx
@@ -187,8 +190,11 @@ func (p *Idempotency) Register(app *laravel.Registrar) error {
 	if store == "" {
 		store = app.Config().Cache.Store
 	}
-	if store == "discard" {
+	switch store {
+	case "discard":
 		return errDiscard
+	case "failover":
+		return errFailover
 	}
 	p.cfg = cfg
 	app.Services(p)
@@ -197,6 +203,8 @@ func (p *Idempotency) Register(app *laravel.Registrar) error {
 }
 
 var errDiscard = errors.New("idempotency: the discard cache store keeps nothing, so every repeat would run its handler again: set IDEMPOTENCY_CACHE_STORE to redis or database, or to memory for a single server")
+
+var errFailover = errors.New("idempotency: the failover cache store reads from another store while the first one is down, so a repeat may not find its response and run its handler again: set IDEMPOTENCY_CACHE_STORE to one store, such as redis or database")
 
 // check returns every setting that can't work.
 func (c Config) check() error {
@@ -213,8 +221,8 @@ func (c Config) check() error {
 	if c.WaitTimeout < 0 {
 		fail("Config.WaitTimeout (IDEMPOTENCY_WAIT_TIMEOUT) can't be negative, but it is %s", c.WaitTimeout)
 	}
-	if strings.TrimSpace(c.Header) == "" {
-		fail("Config.Header (IDEMPOTENCY_HEADER) can't be empty")
+	if !isHeaderName(c.Header) {
+		fail("Config.Header (IDEMPOTENCY_HEADER) must be a header's name, not %q", c.Header)
 	}
 	if len(c.Methods) == 0 {
 		fail("Config.Methods lists no methods, so nothing would be protected")
@@ -230,6 +238,13 @@ func (c Config) check() error {
 	}
 
 	return errors.Join(errs...)
+}
+
+// isHeaderName reports whether name is a token of RFC 9110.
+func isHeaderName(name string) bool {
+	return name != "" && !strings.ContainsFunc(name, func(c rune) bool {
+		return !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.ContainsRune("!#$%&'*+-.^_`|~", c))
+	})
 }
 
 // Operation is the protected operation a handler runs for.

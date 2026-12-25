@@ -29,8 +29,8 @@ var (
 	// ErrMisconfigured is a middleware that can't protect its route, a
 	// reported 500.
 	ErrMisconfigured = errors.New("idempotency: the middleware can't protect this route")
-	// ErrLockLost is reported when another request took a running request's
-	// lock, so both may have run the handler.
+	// ErrLockLost is reported when a running request couldn't keep its lock,
+	// so a repeat may have run the handler too.
 	ErrLockLost = errors.New("idempotency: a running request lost its lock")
 	// ErrNotStored is reported when a finished request's response couldn't
 	// be stored in full.

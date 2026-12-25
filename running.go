@@ -18,6 +18,7 @@ func renew(ctx context.Context, lock *cache.AtomicLock, ttl time.Duration) (stop
 	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	var running sync.WaitGroup
 	running.Go(func() {
+		renewed := time.Now()
 		ticker := time.NewTicker(ttl / 3)
 		defer ticker.Stop()
 		for {
@@ -27,6 +28,7 @@ func renew(ctx context.Context, lock *cache.AtomicLock, ttl time.Duration) (stop
 			case <-ticker.C:
 			}
 
+			asked := time.Now()
 			held, err := lock.Refresh(ctx)
 			switch {
 			case ctx.Err() != nil:
@@ -36,6 +38,13 @@ func renew(ctx context.Context, lock *cache.AtomicLock, ttl time.Duration) (stop
 			case !held:
 				laravel.Report(ctx, ErrLockLost)
 				return
+			default:
+				// Refresh also takes back a lock that ended and is free
+				// again, although a repeat may have run in between.
+				if asked.Sub(renewed) > ttl {
+					laravel.Report(ctx, ErrLockLost)
+				}
+				renewed = asked
 			}
 		}
 	})
@@ -50,8 +59,8 @@ var errClientLeft = errors.New("idempotency: the client left, and the handler di
 
 // detached is the context of a running handler. It outlives the client's
 // connection: a client that gives up will repeat the request, and a handler
-// cut off half way would leave it no response to get. A route's timeout and
-// the server's shutdown still end it.
+// cut off half way would leave it no response to get. While the client is
+// there, a route's timeout and the server's shutdown still end it.
 type detached struct {
 	parent context.Context
 	cancel context.CancelCauseFunc

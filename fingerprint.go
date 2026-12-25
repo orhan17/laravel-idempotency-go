@@ -31,7 +31,7 @@ func fingerprintOf(r *web.Request) (string, error) {
 	p.add("query", sortedForm(r.URL.RawQuery))
 	p.add("type", mediaType)
 
-	if mediaType == "multipart/form-data" && !r.Route().Standard {
+	if mediaType == "multipart/form-data" {
 		// The boundary between the parts is new in every request, so the
 		// parsed fields and files are compared. They also remain when an
 		// earlier middleware has already read the body.
@@ -75,7 +75,7 @@ func bodyOf(r *web.Request) ([]byte, error) {
 
 		return nil, &web.Error{Status: http.StatusBadRequest, Message: "The request body could not be read.", Err: err}
 	}
-	if len(raw) == 0 && r.ContentLength > 0 {
+	if len(raw) == 0 && r.ContentLength != 0 {
 		return nil, misconfigured("an earlier middleware read the request's body, so a repeat can't be told from a different request: put the body back into r.Body after reading it")
 	}
 	r.Body = io.NopCloser(bytes.NewReader(raw))
@@ -86,12 +86,31 @@ func bodyOf(r *web.Request) ([]byte, error) {
 // sortedJSON returns raw without its whitespace and with its keys in order.
 // Numbers keep their digits, because two IDs past 2^53 may be one float64.
 func sortedJSON(raw []byte) []byte {
+	if nestsDeeply(raw) {
+		return raw
+	}
 	value := jsontext.Value(bytes.Clone(raw))
 	if err := value.Format(jsontext.ReorderRawObjects(true)); err != nil {
 		return raw
 	}
 
 	return value
+}
+
+// maxNesting is how deep Laravel lets JSON input nest. It refuses deeper input
+// only after the middleware, and sorting that would take long.
+const maxNesting = 64
+
+func nestsDeeply(raw []byte) bool {
+	dec := jsontext.NewDecoder(bytes.NewReader(raw), jsontext.AllowDuplicateNames(true))
+	for {
+		if _, err := dec.ReadToken(); err != nil {
+			return false
+		}
+		if dec.StackDepth() > maxNesting {
+			return true
+		}
+	}
 }
 
 // sortedForm returns an encoded form or query with its fields in order.

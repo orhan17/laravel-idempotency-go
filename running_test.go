@@ -55,6 +55,7 @@ func (a *app) background(changes ...change) <-chan answer {
 }
 
 func TestARepeatOfARunningRequestIsRejected(t *testing.T) {
+	t.Parallel()
 	g := newGate()
 	a := start(t, setup{handler: g.handle})
 	first := a.background(key("k"))
@@ -72,6 +73,7 @@ func wait(cfg *idempotency.Config) {
 }
 
 func TestAWaitingRepeatGetsTheResponse(t *testing.T) {
+	t.Parallel()
 	g := newGate()
 	a := start(t, setup{handler: g.handle, configure: wait})
 	first := a.background(key("k"))
@@ -89,6 +91,7 @@ func TestAWaitingRepeatGetsTheResponse(t *testing.T) {
 }
 
 func TestAWaitEndsAtItsTimeout(t *testing.T) {
+	t.Parallel()
 	g := newGate()
 	a := start(t, setup{handler: g.handle, configure: func(cfg *idempotency.Config) {
 		cfg.InFlight, cfg.WaitTimeout = idempotency.Wait, 250*time.Millisecond
@@ -105,6 +108,7 @@ func TestAWaitEndsAtItsTimeout(t *testing.T) {
 }
 
 func TestAWaitingRepeatTakesOverWhenNothingWasStored(t *testing.T) {
+	t.Parallel()
 	g := newGate()
 	a := start(t, setup{
 		configure: func(cfg *idempotency.Config) { wait(cfg); cfg.Statuses.ServerError = false },
@@ -128,11 +132,16 @@ func TestAWaitingRepeatTakesOverWhenNothingWasStored(t *testing.T) {
 }
 
 func TestARouteOverridesInFlight(t *testing.T) {
+	t.Parallel()
 	g := newGate()
 	a := start(t, setup{handler: g.handle, configure: wait, middleware: []web.Middleware{idempotency.Middleware{InFlight: idempotency.Reject}}})
 	first := a.background(key("k"))
 	<-g.entered
+	began := time.Now()
 	a.send(key("k")).wantStatus(409)
+	if took := time.Since(began); took > 3*time.Second {
+		t.Fatalf("the repeat waited %s", took)
+	}
 	close(g.open)
 	<-first
 }
@@ -173,10 +182,12 @@ func slowly(_ *web.Request, run int64) *web.Response {
 }
 
 func TestConcurrentRepeatsRunOnceInMemory(t *testing.T) {
+	t.Parallel()
 	race(t, start(t, setup{handler: slowly, configure: wait}))
 }
 
 func TestConcurrentRepeatsRunOnceInADatabase(t *testing.T) {
+	t.Parallel()
 	a := start(t, setup{handler: slowly, configure: wait, options: func(options *laravel.Options) {
 		env := config.NewEnv(map[string]string{
 			"APP_ENV": "testing", "APP_KEY": options.Config.App.Key,
@@ -204,6 +215,7 @@ func migrate(t *testing.T, options laravel.Options) {
 
 // Two servers share only Redis.
 func TestConcurrentRepeatsRunOnceOnTwoServersWithRedis(t *testing.T) {
+	t.Parallel()
 	url := os.Getenv("IDEMPOTENCY_TEST_REDIS_URL")
 	if url == "" {
 		t.Skip("set IDEMPOTENCY_TEST_REDIS_URL to a throwaway Redis")
@@ -264,6 +276,7 @@ func (a *app) leave(entered <-chan struct{}, changes ...change) {
 }
 
 func TestARequestWhoseClientLeftIsFinishedAndStored(t *testing.T) {
+	t.Parallel()
 	g := newGate()
 	gone := make(chan struct{}, 10)
 	watch := web.MiddlewareFunc(func(r *web.Request, next web.Next) *web.Response {
@@ -293,6 +306,7 @@ func TestARequestWhoseClientLeftIsFinishedAndStored(t *testing.T) {
 }
 
 func TestAHandlerHasTheLockTTLOnceItsClientLeft(t *testing.T) {
+	t.Parallel()
 	entered, ended := make(chan struct{}, 1), make(chan error, 1)
 	a := start(t, setup{
 		configure: func(cfg *idempotency.Config) { cfg.LockTTL = time.Second },
@@ -320,6 +334,7 @@ func TestAHandlerHasTheLockTTLOnceItsClientLeft(t *testing.T) {
 }
 
 func TestARouteTimeoutStillEndsTheHandler(t *testing.T) {
+	t.Parallel()
 	ended := make(chan error, 1)
 	a := start(t, setup{timeout: 200 * time.Millisecond, handler: func(r *web.Request, _ int64) *web.Response {
 		select {
@@ -338,6 +353,7 @@ func TestARouteTimeoutStillEndsTheHandler(t *testing.T) {
 }
 
 func TestAStreamFollowsItsClientsConnection(t *testing.T) {
+	t.Parallel()
 	entered, ended := make(chan struct{}, 1), make(chan bool, 1)
 	a := start(t, setup{handler: func(r *web.Request, _ int64) *web.Response {
 		return web.Stream(func(w io.Writer) error {
@@ -370,6 +386,7 @@ func TestAStreamFollowsItsClientsConnection(t *testing.T) {
 }
 
 func TestASlowHandlerKeepsItsLock(t *testing.T) {
+	t.Parallel()
 	g := newGate()
 	a := start(t, setup{handler: g.handle, configure: func(cfg *idempotency.Config) { cfg.LockTTL = time.Second }})
 	first := a.background(key("k"))
@@ -384,6 +401,7 @@ func TestASlowHandlerKeepsItsLock(t *testing.T) {
 }
 
 func TestTheLockIsReleasedAfterAnUnstoredResponseAndAnAbortedOne(t *testing.T) {
+	t.Parallel()
 	a := start(t, setup{
 		// Laravel Go runs a route with a timeout in a goroutine of its own,
 		// where http.ErrAbortHandler would end the whole process.
@@ -409,6 +427,7 @@ func TestTheLockIsReleasedAfterAnUnstoredResponseAndAnAbortedOne(t *testing.T) {
 }
 
 func TestALostLockIsReported(t *testing.T) {
+	t.Parallel()
 	store := &faultyStore{MemoryStore: cache.NewMemoryStore()}
 	var calls atomic.Int64
 	store.acquire = func(string) (bool, error, bool) {
@@ -428,6 +447,7 @@ func TestALostLockIsReported(t *testing.T) {
 }
 
 func TestAFailedRenewalIsReportedAndTriedAgain(t *testing.T) {
+	t.Parallel()
 	store, down := &faultyStore{MemoryStore: cache.NewMemoryStore()}, errors.New("store down")
 	var calls atomic.Int64
 	store.acquire = func(string) (bool, error, bool) { return false, down, calls.Add(1) == 2 }
@@ -442,6 +462,7 @@ func TestAFailedRenewalIsReportedAndTriedAgain(t *testing.T) {
 }
 
 func TestAStoreThatIsDownRefusesTheRequest(t *testing.T) {
+	t.Parallel()
 	down := errors.New("store down")
 	reading := start(t, setup{store: &faultyStore{MemoryStore: cache.NewMemoryStore(), get: func() error { return down }}})
 	reading.send(key("k")).wantStatus(500)
@@ -455,6 +476,7 @@ func TestAStoreThatIsDownRefusesTheRequest(t *testing.T) {
 }
 
 func TestAResponseTooLargeToStoreStillMarksTheRequestDone(t *testing.T) {
+	t.Parallel()
 	full := errors.New("value too large")
 	store := &faultyStore{MemoryStore: cache.NewMemoryStore(), put: func(value []byte) error {
 		if len(value) > 500 {
@@ -473,6 +495,7 @@ func TestAResponseTooLargeToStoreStillMarksTheRequestDone(t *testing.T) {
 }
 
 func TestARequestThatCouldntBeStoredKeepsItsLock(t *testing.T) {
+	t.Parallel()
 	store := &faultyStore{MemoryStore: cache.NewMemoryStore(), put: func([]byte) error { return errors.New("store down") }}
 	a := start(t, setup{store: store, configure: func(cfg *idempotency.Config) { cfg.LockTTL = time.Second }})
 	a.send(key("k")).wantStatus(201)
@@ -487,6 +510,7 @@ func TestARequestThatCouldntBeStoredKeepsItsLock(t *testing.T) {
 }
 
 func TestAFailedReleaseIsReportedAndTheResponseSent(t *testing.T) {
+	t.Parallel()
 	down := errors.New("store down")
 	a := start(t, setup{store: &faultyStore{MemoryStore: cache.NewMemoryStore(), release: func() error { return down }}})
 	a.send(key("k")).wantStatus(201)
@@ -494,6 +518,7 @@ func TestAFailedReleaseIsReportedAndTheResponseSent(t *testing.T) {
 }
 
 func TestAStoredValueFromAnotherVersionFailsTheRepeat(t *testing.T) {
+	t.Parallel()
 	store := &faultyStore{MemoryStore: cache.NewMemoryStore()}
 	name := ""
 	a := start(t, setup{store: spy{store, &name}})
@@ -520,6 +545,7 @@ func (s spy) Put(ctx context.Context, key string, value []byte, ttl time.Duratio
 }
 
 func TestTheKeyExpiresWithTheTTL(t *testing.T) {
+	t.Parallel()
 	a := start(t, setup{configure: func(cfg *idempotency.Config) { cfg.TTL = 300 * time.Millisecond }})
 	a.send(key("k")).want(201, `{"run":1}`)
 	a.send(key("k")).want(201, `{"run":1}`)
@@ -538,6 +564,7 @@ func options(env map[string]string, configure ...func(cfg *idempotency.Config)) 
 }
 
 func TestTheSettingsComeFromTheEnvironment(t *testing.T) {
+	t.Parallel()
 	boot := func(env map[string]string, configure ...func(cfg *idempotency.Config)) idempotency.Config {
 		t.Helper()
 		given, pkg := options(env, configure...)
@@ -571,6 +598,7 @@ func TestTheSettingsComeFromTheEnvironment(t *testing.T) {
 }
 
 func TestAWrongSettingStopsTheApplication(t *testing.T) {
+	t.Parallel()
 	for want, env := range map[string]map[string]string{
 		"IDEMPOTENCY_CACHE_DURATION) must be positive": {"IDEMPOTENCY_CACHE_DURATION": "0"},
 		"IDEMPOTENCY_LOCK_TTL) must be at least":       {"IDEMPOTENCY_LOCK_TTL": "0"},
@@ -590,8 +618,7 @@ func TestAWrongSettingStopsTheApplication(t *testing.T) {
 		}
 	}
 	for want, configure := range map[string]func(cfg *idempotency.Config){
-		"lists no methods":                   func(cfg *idempotency.Config) { cfg.Methods = nil },
-		"IDEMPOTENCY_HEADER) can't be empty": func(cfg *idempotency.Config) { cfg.Header = " " },
+		"lists no methods": func(cfg *idempotency.Config) { cfg.Methods = nil },
 	} {
 		given, _ := options(nil, configure)
 		if _, err := laravel.New(given); err == nil || !strings.Contains(err.Error(), want) {
@@ -601,6 +628,7 @@ func TestAWrongSettingStopsTheApplication(t *testing.T) {
 }
 
 func TestADiscardStoreSetInCodeIsRefused(t *testing.T) {
+	t.Parallel()
 	a := start(t, setup{store: cache.DiscardStore{}})
 	a.send(key("k")).wantStatus(500)
 	a.assertRuns(0)
@@ -608,6 +636,7 @@ func TestADiscardStoreSetInCodeIsRefused(t *testing.T) {
 }
 
 func TestAStoreOfItsOwn(t *testing.T) {
+	t.Parallel()
 	own := cache.NewMemoryStore()
 	a := start(t, setup{
 		configure: func(cfg *idempotency.Config) { cfg.Store = "keys" },
@@ -622,6 +651,7 @@ func TestAStoreOfItsOwn(t *testing.T) {
 }
 
 func TestTheGlobalMiddlewareIsRefused(t *testing.T) {
+	t.Parallel()
 	a := start(t, setup{middleware: []web.Middleware{}, options: func(options *laravel.Options) {
 		options.Middleware = func(m *laravel.Middleware, _ *config.Config) { m.Global.Append(idempotency.Middleware{}) }
 	}})

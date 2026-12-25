@@ -16,6 +16,7 @@ import (
 )
 
 func TestARepeatGetsTheStoredResponse(t *testing.T) {
+	t.Parallel()
 	a := start(t, setup{handler: func(r *web.Request, run int64) *web.Response {
 		return web.Created(map[string]any{"run": run}).WithHeader("X-Order", "7").WithHeader("Location", "/orders/7")
 	}})
@@ -29,6 +30,7 @@ func TestARepeatGetsTheStoredResponse(t *testing.T) {
 }
 
 func TestABinaryBodyIsReplayedByteForByte(t *testing.T) {
+	t.Parallel()
 	content := "\x00\xff\xfe\x80PNG\r\n"
 	a := start(t, setup{handler: func(*web.Request, int64) *web.Response {
 		return (&web.Response{Status: 200, Header: http.Header{"Content-Type": {"image/png"}}, Body: []byte(content)})
@@ -38,6 +40,7 @@ func TestABinaryBodyIsReplayedByteForByte(t *testing.T) {
 }
 
 func TestConnectionHeadersAndCookiesAreNotReplayed(t *testing.T) {
+	t.Parallel()
 	a := start(t, setup{handler: func(*web.Request, int64) *web.Response {
 		res := web.Text("ok").WithCookie(cookie.New("seen", "yes", 0)).
 			WithHeader("Set-Cookie", "raw=1").WithHeader("Date", "Mon, 01 Jan 2001 00:00:00 GMT").WithHeader("X-Request-Id", "first")
@@ -63,6 +66,7 @@ func TestConnectionHeadersAndCookiesAreNotReplayed(t *testing.T) {
 }
 
 func TestOnlyTheConfiguredMethodsAreProtected(t *testing.T) {
+	t.Parallel()
 	a := start(t, setup{})
 	for i, name := range []string{"POST", "PUT", "PATCH", "DELETE"} {
 		a.send(method(name), key(name)).wantStatus(201)
@@ -80,6 +84,7 @@ func TestOnlyTheConfiguredMethodsAreProtected(t *testing.T) {
 }
 
 func TestTheKeyIsChecked(t *testing.T) {
+	t.Parallel()
 	a := start(t, setup{})
 	a.send().want(400, `{"message":"The Idempotency-Key header is required."}`)
 	a.send(key("")).wantStatus(400)
@@ -98,6 +103,7 @@ func TestTheKeyIsChecked(t *testing.T) {
 }
 
 func TestIgnoreEmptyKeyLetsARequestThroughUnprotected(t *testing.T) {
+	t.Parallel()
 	a := start(t, setup{configure: func(cfg *idempotency.Config) { cfg.IgnoreEmptyKey = true }})
 	a.send().want(201, `{"run":1}`)
 	a.send().want(201, `{"run":2}`)
@@ -106,6 +112,7 @@ func TestIgnoreEmptyKeyLetsARequestThroughUnprotected(t *testing.T) {
 }
 
 func TestACustomHeader(t *testing.T) {
+	t.Parallel()
 	a := start(t, setup{configure: func(cfg *idempotency.Config) { cfg.Header = "x-request-key" }})
 	a.send(key("k")).want(400, `{"message":"The x-request-key header is required."}`)
 	a.send(header("X-Request-Key", "k")).wantStatus(201)
@@ -113,6 +120,7 @@ func TestACustomHeader(t *testing.T) {
 }
 
 func TestUsersDontShareKeys(t *testing.T) {
+	t.Parallel()
 	a := start(t, setup{middleware: signedIn})
 	a.send(key("k")).wantStatus(401)
 	a.send(key("k"), user("1")).want(201, `{"run":1}`)
@@ -121,6 +129,7 @@ func TestUsersDontShareKeys(t *testing.T) {
 }
 
 func TestScopes(t *testing.T) {
+	t.Parallel()
 	who := func(r *web.Request, _ int64) *web.Response {
 		op, ok := idempotency.Current(r)
 		if !ok {
@@ -169,6 +178,7 @@ func TestScopes(t *testing.T) {
 }
 
 func TestARouteOverridesTheScope(t *testing.T) {
+	t.Parallel()
 	a := start(t, setup{middleware: []web.Middleware{auth.Via(byHeader), idempotency.Middleware{Scope: idempotency.ScopeGlobal}}})
 	a.send(key("k"), user("1")).wantStatus(201)
 	a.send(key("k"), user("2")).replayed("k")
@@ -180,6 +190,7 @@ func TestARouteOverridesTheScope(t *testing.T) {
 }
 
 func TestRefuseAnswersADuplicateWith409(t *testing.T) {
+	t.Parallel()
 	a := start(t, setup{configure: func(cfg *idempotency.Config) { cfg.OnDuplicate = idempotency.Refuse }})
 	a.send(key("k")).wantStatus(201)
 	a.send(key("k")).want(409, `{"message":"This request was already processed."}`).replayed("")
@@ -189,6 +200,7 @@ func TestRefuseAnswersADuplicateWith409(t *testing.T) {
 }
 
 func TestWhichStatusesAreStored(t *testing.T) {
+	t.Parallel()
 	respond := func(r *web.Request, _ int64) *web.Response {
 		switch r.URL.Query().Get("s") {
 		case "302":
@@ -241,6 +253,7 @@ func TestWhichStatusesAreStored(t *testing.T) {
 }
 
 func TestAStreamIsNotRunTwice(t *testing.T) {
+	t.Parallel()
 	license := absolute(t, "LICENSE.md")
 	for name, respond := range map[string]web.Handler{
 		"stream": func(*web.Request) *web.Response {
@@ -250,6 +263,7 @@ func TestAStreamIsNotRunTwice(t *testing.T) {
 		"standard": web.WrapHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "std") })),
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			a := start(t, setup{handler: func(r *web.Request, _ int64) *web.Response { return respond(r) }})
 			if first := a.send(key("k")).wantStatus(200); first.body == "" {
 				t.Fatal("the first response is empty")
@@ -263,12 +277,14 @@ func TestAStreamIsNotRunTwice(t *testing.T) {
 }
 
 func TestAnEmptyResponseIsNotTakenForAStream(t *testing.T) {
+	t.Parallel()
 	a := start(t, setup{handler: func(*web.Request, int64) *web.Response { return web.Text("") }})
 	a.send(key("k")).want(200, "")
 	a.send(key("k")).want(200, "").replayed("k")
 }
 
 func TestAuthenticationAfterTheMiddlewareIsRefused(t *testing.T) {
+	t.Parallel()
 	a := start(t, setup{middleware: []web.Middleware{idempotency.Middleware{}, auth.Via(byHeader)}})
 	a.send(key("k"), user("1")).wantStatus(500)
 	a.assertRuns(0)
@@ -280,6 +296,7 @@ func TestAuthenticationAfterTheMiddlewareIsRefused(t *testing.T) {
 }
 
 func TestALiveValidationRequestLeavesTheKeyAlone(t *testing.T) {
+	t.Parallel()
 	type order struct {
 		Total int `json:"total" validate:"required"`
 	}

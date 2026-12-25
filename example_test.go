@@ -13,12 +13,6 @@ import (
 	idempotency "github.com/orhan17/laravel-idempotency-go"
 )
 
-func store(r *web.Request) *web.Response {
-	op, _ := idempotency.Current(r)
-
-	return web.Created(map[string]string{"operation": op.Scope + "|" + op.Key})
-}
-
 // The README's code.
 func Example() {
 	verifySignature := web.MiddlewareFunc(func(r *web.Request, next web.Next) *web.Response { return next(r) })
@@ -26,22 +20,16 @@ func Example() {
 		Packages: []laravel.Package{
 			idempotency.New(func(cfg *idempotency.Config) {
 				cfg.Statuses.ServerError = false
-				cfg.User = func(r *web.Request) (string, error) {
-					if user := r.User[User](); user != nil {
-						return user.ID, nil
-					}
-
-					return "", nil
-				}
+				cfg.User = accountOf
 			}),
 		},
 		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
 			route.Middleware(auth.Authenticate{}, idempotency.Middleware{}).
-				Post("/payments", store)
+				Post("/payments", storePayment)
 			route.Middleware(auth.Authenticate{}, idempotency.Middleware{InFlight: idempotency.Wait}).
-				Post("/orders", store)
+				Post("/orders", storePayment)
 			route.Middleware(verifySignature, idempotency.Middleware{Scope: idempotency.ScopeGlobal}).
-				Post("/webhooks/billing", store)
+				Post("/webhooks/billing", storePayment)
 		}},
 		Errors: web.Errors{
 			Render: func(r *web.Request, err error) *web.Response {
