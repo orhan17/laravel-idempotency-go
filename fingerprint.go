@@ -20,7 +20,8 @@ import (
 
 // fingerprintOf returns a hash of what makes the request the same as another:
 // its method, host, path, query, content type and body. The order of JSON keys
-// and of form and query fields doesn't count.
+// and of form and query fields doesn't count, and neither does a form's CSRF
+// token, which belongs to the session.
 func fingerprintOf(r *web.Request) (string, error) {
 	mediaType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 
@@ -28,7 +29,7 @@ func fingerprintOf(r *web.Request) (string, error) {
 	p.add("method", r.Method)
 	p.add("host", strings.ToLower(r.Hostname()))
 	p.add("path", r.URL.EscapedPath())
-	p.add("query", sortedForm(r.URL.RawQuery))
+	p.add("query", sortedForm(r.URL.RawQuery, ""))
 	p.add("type", mediaType)
 
 	if mediaType == "multipart/form-data" {
@@ -39,6 +40,7 @@ func fingerprintOf(r *web.Request) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		delete(form, csrfField)
 		if err := p.input("form", form); err != nil {
 			return "", err
 		}
@@ -54,7 +56,7 @@ func fingerprintOf(r *web.Request) (string, error) {
 	case r.IsJSON():
 		p.add("body", string(sortedJSON(raw)))
 	case mediaType == "application/x-www-form-urlencoded":
-		p.add("body", sortedForm(string(raw)))
+		p.add("body", sortedForm(string(raw), csrfField))
 	default:
 		p.add("body", string(raw))
 	}
@@ -113,12 +115,16 @@ func nestsDeeply(raw []byte) bool {
 	}
 }
 
-// sortedForm returns an encoded form or query with its fields in order.
-func sortedForm(raw string) string {
+const csrfField = "_token"
+
+// sortedForm returns an encoded form or query with its fields in order, except
+// the skipped one.
+func sortedForm(raw, skip string) string {
 	values, err := url.ParseQuery(raw)
 	if err != nil {
 		return raw
 	}
+	values.Del(skip)
 
 	return values.Encode()
 }

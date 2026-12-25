@@ -9,12 +9,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"html/template"
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	laravel "go.laravel.com"
+	"go.laravel.com/cache"
+	"go.laravel.com/config"
 	"go.laravel.com/web"
 )
 
@@ -60,12 +64,19 @@ type Config struct {
 	// defaults to 24 hours.
 	TTL time.Duration
 	// Store is the name of the cache store for responses and locks, or ""
-	// for the application's default one. All servers must share it.
-	// IDEMPOTENCY_CACHE_STORE sets it.
+	// for the application's default one. All servers must share it, so in
+	// production, a default store that lives in one server's memory is
+	// reported as [ErrLocalStore]. To run on a single server, set "memory"
+	// here. IDEMPOTENCY_CACHE_STORE sets it.
 	Store string
 	// Header is the request header with the key. IDEMPOTENCY_HEADER sets it,
 	// and it defaults to "Idempotency-Key".
 	Header string
+	// Input is the form field with the key, for requests without the header,
+	// because a plain HTML form can't send one. The view function
+	// idempotencyField renders it. IDEMPOTENCY_INPUT sets it, and it defaults
+	// to "_idempotency_key". Set it to "" to read only the header.
+	Input string
 	// IgnoreEmptyKey lets a request without a key through unprotected, in
 	// place of a 400 response. IDEMPOTENCY_IGNORE_EMPTY_KEY sets it.
 	IgnoreEmptyKey bool
@@ -132,6 +143,9 @@ func (s Statuses) stores(status int) bool {
 type Idempotency struct {
 	configure []func(cfg *Config)
 	cfg       Config
+	// production is whether the application runs in production.
+	production bool
+	localStore sync.Once
 }
 
 // New returns the package. Each configure function changes the settings that
@@ -164,6 +178,7 @@ func (p *Idempotency) Register(app *laravel.Registrar) error {
 		TTL:            seconds("IDEMPOTENCY_CACHE_DURATION", 86400),
 		Store:          strings.ToLower(env.String("IDEMPOTENCY_CACHE_STORE")),
 		Header:         env.String("IDEMPOTENCY_HEADER", "Idempotency-Key"),
+		Input:          env.String("IDEMPOTENCY_INPUT", "_idempotency_key"),
 		IgnoreEmptyKey: env.Bool("IDEMPOTENCY_IGNORE_EMPTY_KEY", false),
 		Methods:        []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete},
 		Scope:          Scope(env.String("IDEMPOTENCY_SCOPE", string(ScopeUser))),
@@ -197,7 +212,12 @@ func (p *Idempotency) Register(app *laravel.Registrar) error {
 		return errFailover
 	}
 	p.cfg = cfg
+	p.production = app.Config().App.Env == config.Production
 	app.Services(p)
+	app.Commands(&forgetCommand{})
+	app.ViewFuncs(func(context.Context) template.FuncMap {
+		return template.FuncMap{"idempotencyField": p.field}
+	})
 
 	return nil
 }
@@ -224,6 +244,9 @@ func (c Config) check() error {
 	if !isHeaderName(c.Header) {
 		fail("Config.Header (IDEMPOTENCY_HEADER) must be a header's name, not %q", c.Header)
 	}
+	if strings.ContainsAny(c.Input, ".[] ") {
+		fail("Config.Input (IDEMPOTENCY_INPUT) must be a plain field name, not %q", c.Input)
+	}
 	if len(c.Methods) == 0 {
 		fail("Config.Methods lists no methods, so nothing would be protected")
 	}
@@ -245,6 +268,24 @@ func isHeaderName(name string) bool {
 	return name != "" && !strings.ContainsFunc(name, func(c rune) bool {
 		return !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.ContainsRune("!#$%&'*+-.^_`|~", c))
 	})
+}
+
+// storeOf returns the cache that holds the responses and locks.
+func (c Config) storeOf(ctx context.Context) *cache.Cache {
+	if c.Store == "" {
+		return cache.From(ctx)
+	}
+
+	return cache.Use(c.Store).Resolve(ctx)
+}
+
+// reportLocalStore reports, once, a production application whose default
+// store other servers can't see.
+func (p *Idempotency) reportLocalStore(ctx context.Context, store cache.Store) {
+	if _, local := store.(*cache.MemoryStore); !local || !p.production || p.cfg.Store != "" {
+		return
+	}
+	p.localStore.Do(func() { laravel.Report(ctx, ErrLocalStore) })
 }
 
 // Operation is the protected operation a handler runs for.

@@ -35,6 +35,9 @@ var (
 	// ErrNotStored is reported when a finished request's response couldn't
 	// be stored in full.
 	ErrNotStored = errors.New("idempotency: the response couldn't be stored")
+	// ErrLocalStore is reported once in production when the keys live in the
+	// memory of one server, because nothing chose another store.
+	ErrLocalStore = errors.New("idempotency: the keys live in this server's memory, so a repeat that reaches another server, or comes after a restart, runs its handler again: set IDEMPOTENCY_CACHE_STORE to redis or database, or to memory if this is the only server")
 )
 
 func refuse(status int, kind error, message string) *web.Response {

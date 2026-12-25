@@ -52,6 +52,27 @@ The order matters: a stored response skips everything listed after the middlewar
 
 It can't see checks of your own, or a middleware called from inside another one, so list those before it yourself.
 
+### HTML forms
+
+A plain HTML form can't send a header, so put the key in a hidden field:
+
+```html
+<form method="POST" action="/payments">
+	{{csrfField}}
+	{{idempotencyField}}
+	...
+</form>
+```
+
+Each rendered page gets a new key, so sending the same page twice pays once. Let the second click wait for the first one's response, or the browser shows the `409`:
+
+```go
+route.Middleware(auth.Authenticate{}, idempotency.Middleware{InFlight: idempotency.Wait}).
+	Post("/payments", payments.Store)
+```
+
+`{{idempotencyField "order-5"}}` renders a key of your own. A form that comes back with validation errors then needs another key, because the corrected form is a different request. The field is read from form bodies only, and the header wins over it.
+
 ### Choose a shared cache store
 
 Keys, locks and responses live in the application's cache. Laravel Go's default store is `memory`, which only one server process sees and which is empty after a restart. In production, use `redis` or `database`:
@@ -59,6 +80,8 @@ Keys, locks and responses live in the application's cache. Laravel Go's default 
 ```shell
 IDEMPOTENCY_CACHE_STORE=redis
 ```
+
+In production, an application that never chose a store and runs on `memory` reports `ErrLocalStore` once, with its first protected request. If it really is a single server, set `IDEMPOTENCY_CACHE_STORE=memory`.
 
 The application refuses to start with the `discard` store, which keeps nothing, and with `failover`, which looks for responses in another store while the first one is down. Clearing the cache also clears the protection, so consider a store of its own.
 
@@ -69,6 +92,7 @@ The application refuses to start with the `discard` store, which keeps nothing, 
 | `IDEMPOTENCY_CACHE_DURATION` | `TTL` | `86400` | How long a response is stored, in seconds |
 | `IDEMPOTENCY_CACHE_STORE` | `Store` | the default store | The cache store |
 | `IDEMPOTENCY_HEADER` | `Header` | `Idempotency-Key` | The header with the key |
+| `IDEMPOTENCY_INPUT` | `Input` | `_idempotency_key` | The form field with the key, or `""` in code for none |
 | `IDEMPOTENCY_IGNORE_EMPTY_KEY` | `IgnoreEmptyKey` | `false` | Let requests without a key through, unprotected |
 | `IDEMPOTENCY_SCOPE` | `Scope` | `user` | Who shares a key: `user`, `ip` or `global` |
 | `IDEMPOTENCY_ON_DUPLICATE` | `OnDuplicate` | `replay` | `replay`, or `exception` for a `409` |
@@ -120,7 +144,7 @@ route.Middleware(verifySignature, idempotency.Middleware{Scope: idempotency.Scop
 
 ## What counts as the same request
 
-The method, host, path, query, content type and body, including the contents of uploads. The order of JSON keys, form fields and query fields doesn't count, and neither does a new multipart boundary. JSON numbers are compared digit by digit, so `9007199254740992` and `9007199254740993` differ, although they are one `float64`.
+The method, host, path, query, content type and body, including the contents of uploads. The order of JSON keys, form fields and query fields doesn't count, and neither does a new multipart boundary or a form's `_token`. JSON numbers are compared digit by digit, so `9007199254740992` and `9007199254740993` differ, although they are one `float64`.
 
 ## What is stored
 
@@ -130,6 +154,16 @@ The status, the body and the headers, except cookies, `Date`, `X-Request-Id` and
 - **An interrupted handler's 5xx isn't stored.** When a route's timeout or a shutdown cuts the handler off, a repeat runs it again. Do the work in a transaction, so that nothing is left half done.
 - **Streams and files** can't be replayed. A repeat gets a `409`, and the handler doesn't run again, even when the stream broke off. Do the work before you return the stream.
 - **Only the response is replayed**, not what the handler did besides it, such as flashing data to the session.
+
+### Forget a stored response
+
+When a stored error keeps coming back, delete it, and the next request with its key runs the handler again:
+
+```shell
+laravel idempotency:forget --scope=user:42 8f7de09d-1738-43f1-a710-13f9957e9d5f
+```
+
+The scope is `user:ID`, `ip:ADDRESS` for guests, or `global`. Check first that the failed attempt did nothing, or it happens twice.
 
 ## When things go wrong
 
@@ -188,6 +222,8 @@ Errors: web.Errors{
 - A `429`, and a 5xx of an interrupted handler, are never stored.
 - JSON numbers aren't rounded before they are compared.
 - An upload's declared media type isn't compared, only its field, name and contents.
+- A form can send its key in a field.
+- A stored response can be deleted with a command.
 - A key sent twice in one request is refused.
 - Requests for live validation (Precognition) pass without using up the key.
 - `InvalidConfigurationException` is mostly a startup error.

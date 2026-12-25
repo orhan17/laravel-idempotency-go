@@ -25,7 +25,6 @@ const (
 	// value is the request's key.
 	ReplayedHeader = "Idempotency-Replayed"
 
-	maxKeyLength = 255
 	pollInterval = 100 * time.Millisecond
 	// storeTimeout bounds each attempt to store a response.
 	storeTimeout = 5 * time.Second
@@ -53,7 +52,8 @@ type Middleware struct {
 // Handle runs the handler for a new key, and answers a repeat with the stored
 // response.
 func (m Middleware) Handle(r *web.Request, next web.Next) *web.Response {
-	cfg := From(r).cfg
+	p := From(r)
+	cfg := p.cfg
 
 	// A live validation request never does the operation, so it must not take
 	// the key from the request that does.
@@ -78,9 +78,9 @@ func (m Middleware) Handle(r *web.Request, next web.Next) *web.Response {
 		return web.Fail(err)
 	}
 
-	key, refused := keyOf(r, cfg)
-	if refused != nil {
-		return refused
+	key, err := keyOf(r, cfg)
+	if err != nil {
+		return web.Fail(err)
 	}
 	if key == "" {
 		return next(r)
@@ -94,16 +94,14 @@ func (m Middleware) Handle(r *web.Request, next web.Next) *web.Response {
 		return web.Fail(err)
 	}
 
-	store := cache.From(r)
-	if cfg.Store != "" {
-		store = cache.Use(cfg.Store).Resolve(r)
-	}
+	store := cfg.storeOf(r)
 	switch store.Store().(type) {
 	case cache.DiscardStore, *cache.DiscardStore:
 		return web.Fail(misconfigured("%w", errDiscard))
 	case *cache.FailoverStore:
 		return web.Fail(misconfigured("%w", errFailover))
 	}
+	p.reportLocalStore(r, store.Store())
 
 	o := operation{
 		Operation:   Operation{Key: key, Scope: scope},
@@ -174,37 +172,6 @@ func checkRoute(r *web.Request) error {
 	return nil
 }
 
-// keyOf returns the request's key, "" for a request to let through, or the
-// response that refuses the request.
-func keyOf(r *web.Request, cfg Config) (string, *web.Response) {
-	keys := r.Header.Values(cfg.Header)
-	invalid := func(message string) (string, *web.Response) {
-		return "", refuse(http.StatusBadRequest, ErrInvalidKey, message)
-	}
-	switch {
-	case len(keys) == 0 || len(keys) == 1 && keys[0] == "":
-		if cfg.IgnoreEmptyKey {
-			return "", nil
-		}
-
-		return "", refuse(http.StatusBadRequest, ErrMissingKey, fmt.Sprintf("The %s header is required.", cfg.Header))
-	case len(keys) > 1:
-		return invalid("The idempotency key can be sent only once.")
-	}
-
-	key := keys[0]
-	switch {
-	case strings.TrimSpace(key) == "":
-		return invalid("The idempotency key can't be blank.")
-	case len(key) > maxKeyLength:
-		return invalid(fmt.Sprintf("The idempotency key can't be longer than %d bytes.", maxKeyLength))
-	case strings.ContainsFunc(key, func(c rune) bool { return c < 0x20 || c == 0x7f }):
-		return invalid("The idempotency key can't contain control characters.")
-	}
-
-	return key, nil
-}
-
 // scopeOf returns who the request's key belongs to.
 func scopeOf(r *web.Request, cfg Config) (string, error) {
 	switch cfg.Scope {
@@ -248,7 +215,9 @@ type operation struct {
 	name        string
 }
 
-func (o operation) responseName() string { return "idempotency:response:" + o.name }
+func (o operation) responseName() string { return responseName(o.name) }
+
+func responseName(name string) string { return "idempotency:response:" + name }
 
 // handle answers from the stored response, or runs the handler once it holds
 // the key's lock.

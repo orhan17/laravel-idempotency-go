@@ -584,15 +584,15 @@ func TestTheSettingsComeFromTheEnvironment(t *testing.T) {
 		}
 	}
 	same(boot(nil), idempotency.Config{
-		TTL: 24 * time.Hour, Header: "Idempotency-Key", Methods: []string{"POST", "PUT", "PATCH", "DELETE"},
+		TTL: 24 * time.Hour, Header: "Idempotency-Key", Input: "_idempotency_key", Methods: []string{"POST", "PUT", "PATCH", "DELETE"},
 		Scope: "user", OnDuplicate: "replay", InFlight: "reject", WaitTimeout: 2 * time.Second, LockTTL: 30 * time.Second, Statuses: all,
 	})
 	same(boot(map[string]string{
-		"IDEMPOTENCY_CACHE_DURATION": "60", "IDEMPOTENCY_CACHE_STORE": "Memory", "IDEMPOTENCY_HEADER": "X-Key",
+		"IDEMPOTENCY_CACHE_DURATION": "60", "IDEMPOTENCY_CACHE_STORE": "Memory", "IDEMPOTENCY_HEADER": "X-Key", "IDEMPOTENCY_INPUT": "key",
 		"IDEMPOTENCY_IGNORE_EMPTY_KEY": "true", "IDEMPOTENCY_SCOPE": "ip", "IDEMPOTENCY_ON_DUPLICATE": "exception",
 		"IDEMPOTENCY_ON_IN_FLIGHT": "wait", "IDEMPOTENCY_WAIT_TIMEOUT": "5", "IDEMPOTENCY_LOCK_TTL": "40",
 	}, func(cfg *idempotency.Config) { cfg.Methods = []string{"post"} }), idempotency.Config{
-		TTL: time.Minute, Store: "memory", Header: "X-Key", IgnoreEmptyKey: true, Methods: []string{"POST"},
+		TTL: time.Minute, Store: "memory", Header: "X-Key", Input: "key", IgnoreEmptyKey: true, Methods: []string{"POST"},
 		Scope: "ip", OnDuplicate: "exception", InFlight: "wait", WaitTimeout: 5 * time.Second, LockTTL: 40 * time.Second, Statuses: all,
 	})
 }
