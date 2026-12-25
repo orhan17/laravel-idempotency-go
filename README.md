@@ -78,7 +78,11 @@ idempotency.New(func(cfg *idempotency.Config) {
 	cfg.Statuses.ServerError = false
 	// Everyone on an account shares its keys.
 	cfg.User = func(r *web.Request) (string, error) {
-		return r.User[models.User]().AccountID, nil
+		if user := r.User[models.User](); user != nil {
+			return user.AccountID, nil
+		}
+
+		return "", nil // A guest: the IP address is used.
 	}
 })
 ```

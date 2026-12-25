@@ -26,7 +26,13 @@ func Example() {
 		Packages: []laravel.Package{
 			idempotency.New(func(cfg *idempotency.Config) {
 				cfg.Statuses.ServerError = false
-				cfg.User = func(r *web.Request) (string, error) { return r.User[User]().ID, nil }
+				cfg.User = func(r *web.Request) (string, error) {
+					if user := r.User[User](); user != nil {
+						return user.ID, nil
+					}
+
+					return "", nil
+				}
 			}),
 		},
 		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
