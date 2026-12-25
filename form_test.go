@@ -103,7 +103,9 @@ func TestOnlyFormsAreAskedForTheField(t *testing.T) {
 
 	off := start(t, setup{configure: func(cfg *idempotency.Config) { cfg.Input = "" }})
 	off.send(body(form, "_idempotency_key=k")).wantStatus(400)
-	off.send(body(form, "=k")).wantStatus(400)
+	if got := off.send(body(form, "=k")).wantStatus(400); !strings.Contains(got.body, "The Idempotency-Key header is required.") {
+		t.Fatalf("got %s", got.body)
+	}
 	off.assertRuns(0)
 
 	renamed := start(t, setup{configure: func(cfg *idempotency.Config) { cfg.Input = "once" }})
