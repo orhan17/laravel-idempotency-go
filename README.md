@@ -157,7 +157,7 @@ Errors: web.Errors{
 - A `429` is never stored.
 - JSON numbers aren't rounded before they are compared.
 - A key sent twice in one request is refused.
-- Requests for [live validation](https://go.laravel.com/docs/validation) (Precognition) pass without using up the key.
+- Requests for live validation (Precognition) pass without using up the key.
 - `InvalidConfigurationException` is mostly a startup error.
 - A `User` function that returns `""` falls back to the IP address. In PHP, that is an error.
 - There is no `informational` status category, because a Go handler can't answer with a 1xx.
